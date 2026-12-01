@@ -33,6 +33,22 @@ const DEFAULT_DEBUG_PAYLOAD = `{
   }
 }`;
 
+// Features accepted by Paddle.Retain.demo().
+const RETAIN_DEMO_FEATURES = [
+  { id: 'cancellationFlow', label: 'Cancellation flow' },
+  { id: 'paymentRecovery', label: 'Payment recovery' },
+  { id: 'paymentRecoveryInApp', label: 'Payment recovery (in-app)' },
+  { id: 'prePaymentFailure', label: 'Pre-payment failure' },
+  { id: 'termOptimization', label: 'Term optimization' },
+  { id: 'termOptimizationInApp', label: 'Term optimization (in-app)' },
+];
+
+function toPwCustomer(value) {
+  const v = (value || '').trim();
+  if (!v) return null;
+  return v.includes('@') ? { email: v } : { id: v };
+}
+
 export default function Customise() {
   const [paddle, setPaddle] = useState();
   const [environment, setEnvironment] = useState('sandbox'); // 'sandbox' | 'production'
@@ -49,13 +65,74 @@ export default function Customise() {
     window.location.reload();
   };
 
-  // Read the persisted environment once on mount (before Paddle initialises).
+  // ----- Retain state -----
+  const [retainCustomer, setRetainCustomer] = useState('');
+  const [retainSubscriptionId, setRetainSubscriptionId] = useState('');
+  const [retainFlowId, setRetainFlowId] = useState('');
+  const [retainLog, setRetainLog] = useState([]);
+  const [retainBusy, setRetainBusy] = useState(false);
+
+  const logRetain = (label, data) =>
+    setRetainLog((l) => [{ label, data, at: new Date().toLocaleTimeString() }, ...l].slice(0, 20));
+
+  // Read the persisted environment (and Retain inputs) once on mount, before Paddle initialises.
   useEffect(() => {
     let saved = null;
-    try { saved = window.localStorage.getItem('customise.env'); } catch (_) {}
+    try {
+      saved = window.localStorage.getItem('customise.env');
+      const retain = JSON.parse(window.localStorage.getItem('customise.retain') || '{}');
+      if (retain.customer) setRetainCustomer(retain.customer);
+      if (retain.subscriptionId) setRetainSubscriptionId(retain.subscriptionId);
+      if (retain.flowId) setRetainFlowId(retain.flowId);
+    } catch (_) {}
     if (saved === 'production' || saved === 'sandbox') setEnvironment(saved);
     setEnvReady(true);
   }, []);
+
+  useEffect(() => {
+    if (!envReady) return;
+    try {
+      window.localStorage.setItem(
+        'customise.retain',
+        JSON.stringify({ customer: retainCustomer, subscriptionId: retainSubscriptionId, flowId: retainFlowId }),
+      );
+    } catch (_) {}
+  }, [envReady, retainCustomer, retainSubscriptionId, retainFlowId]);
+
+  // Identify the customer to Retain without reloading (in-app Retain features key off this).
+  const applyRetainCustomer = () => {
+    if (!paddle?.Initialized) return logRetain('Paddle not ready yet', null);
+    const pwCustomer = toPwCustomer(retainCustomer);
+    paddle.Update({ pwCustomer: pwCustomer || {} });
+    logRetain('Paddle.Update({ pwCustomer })', pwCustomer || 'cleared');
+  };
+
+  const startCancellationFlow = async () => {
+    if (!paddle?.Initialized) return logRetain('Paddle not ready yet', null);
+    const subscriptionId = retainSubscriptionId.trim();
+    if (!subscriptionId) return logRetain('Enter a subscription ID first', null);
+    const params = { subscriptionId, ...(retainFlowId.trim() ? { cancellationFlowId: retainFlowId.trim() } : {}) };
+    setRetainBusy(true);
+    logRetain('Retain.initCancellationFlow() called', params);
+    try {
+      const result = await paddle.Retain.initCancellationFlow(params);
+      logRetain(`Cancellation flow result: ${result?.status}`, result);
+    } catch (e) {
+      logRetain('Cancellation flow threw', String(e));
+    } finally {
+      setRetainBusy(false);
+    }
+  };
+
+  const runRetainDemo = (feature) => {
+    if (!paddle?.Initialized) return logRetain('Paddle not ready yet', null);
+    try {
+      paddle.Retain.demo({ feature });
+      logRetain(`Retain.demo({ feature: '${feature}' })`, null);
+    } catch (e) {
+      logRetain(`Retain.demo('${feature}') threw`, String(e));
+    }
+  };
 
   // ----- In-flight debug box state -----
   const [debugJson, setDebugJson] = useState(DEFAULT_DEBUG_PAYLOAD);
@@ -140,9 +217,11 @@ export default function Customise() {
   useEffect(() => {
     if (!envReady) return;
     const { environment: env, token } = ENVIRONMENTS[environment];
+    const pwCustomer = toPwCustomer(retainCustomer);
     initializePaddle({
       environment: env,
       token,
+      ...(pwCustomer ? { pwCustomer } : {}),
       eventCallback: (event) => console.log(event),
     })
       .then((paddleInstance) => {
@@ -294,6 +373,108 @@ export default function Customise() {
               </button>
               {debugStatus && <span className="text-xs text-gray-300">{debugStatus}</span>}
             </div>
+          </div>
+
+          {/* ---- Retain testing ---- */}
+          <div className="mt-6 rounded-2xl border border-dashed border-violet-300/40 bg-white/5 p-5">
+            <h3 className="text-sm font-semibold text-violet-300">Retain</h3>
+            <p className="mt-1 text-xs text-gray-400">
+              Test cancellation flows and preview Retain features on this page.
+            </p>
+            {!isLive && (
+              <p className="mt-2 rounded-md bg-amber-400/10 px-3 py-2 text-xs text-amber-300 ring-1 ring-amber-400/30">
+                Retain only works with live data. Switch to <strong>Live</strong> to test real cancellation flows.
+              </p>
+            )}
+
+            <label className="mt-4 block text-xs font-medium text-gray-300">Retain customer (pwCustomer)</label>
+            <div className="mt-1 flex gap-2">
+              <input
+                value={retainCustomer}
+                onChange={(e) => setRetainCustomer(e.target.value)}
+                placeholder="ctm_… or customer email"
+                className="w-full rounded-lg border border-white/20 bg-black/40 px-3 py-2 font-mono text-xs text-white focus:border-violet-400 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={applyRetainCustomer}
+                className="shrink-0 rounded-lg border border-violet-400 px-3 py-1.5 text-sm font-semibold text-violet-300 hover:bg-violet-400/10"
+              >
+                Apply
+              </button>
+            </div>
+            <p className="mt-1 text-[11px] text-gray-500">
+              Sent at setup and via <code>Paddle.Update()</code>. Needed for in-app payment recovery and term
+              optimization.
+            </p>
+
+            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium text-gray-300">Subscription ID</label>
+                <input
+                  value={retainSubscriptionId}
+                  onChange={(e) => setRetainSubscriptionId(e.target.value)}
+                  placeholder="sub_…"
+                  className="mt-1 w-full rounded-lg border border-white/20 bg-black/40 px-3 py-2 font-mono text-xs text-white focus:border-violet-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-300">Cancellation flow ID (optional)</label>
+                <input
+                  value={retainFlowId}
+                  onChange={(e) => setRetainFlowId(e.target.value)}
+                  placeholder="Defaults to your account's flow"
+                  className="mt-1 w-full rounded-lg border border-white/20 bg-black/40 px-3 py-2 font-mono text-xs text-white focus:border-violet-400 focus:outline-none"
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={startCancellationFlow}
+              disabled={retainBusy}
+              className="mt-3 rounded-lg bg-violet-400 px-3 py-1.5 text-sm font-semibold text-black hover:bg-violet-300 disabled:opacity-50"
+            >
+              {retainBusy ? 'Flow open…' : 'Start cancellation flow'}
+            </button>
+
+            <div className="mt-5 text-xs font-medium text-gray-300">Demo mode (preview without a real subscription)</div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {RETAIN_DEMO_FEATURES.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => runRetainDemo(f.id)}
+                  className="rounded-lg border border-white/20 px-2.5 py-1 text-xs text-gray-200 hover:border-violet-400 hover:text-white"
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {retainLog.length > 0 && (
+              <div className="mt-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-gray-300">Results</span>
+                  <button type="button" onClick={() => setRetainLog([])} className="text-xs text-gray-500 hover:text-white">
+                    Clear
+                  </button>
+                </div>
+                <div className="mt-1 max-h-64 space-y-2 overflow-auto rounded-lg bg-black/40 p-3 font-mono text-[11px] text-gray-300">
+                  {retainLog.map((entry, i) => (
+                    <div key={i}>
+                      <div className="text-violet-300">
+                        <span className="text-gray-500">{entry.at}</span> {entry.label}
+                      </div>
+                      {entry.data != null && (
+                        <pre className="whitespace-pre-wrap text-gray-400">
+                          {typeof entry.data === 'string' ? entry.data : JSON.stringify(entry.data, null, 2)}
+                        </pre>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
