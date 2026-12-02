@@ -21,17 +21,14 @@ const CHECKOUT_FRAME_ID = 'checkout-frame';
 
 // Default payload for the in-flight debug box. Anything valid for
 // Paddle.Checkout.updateCheckout() works — swap price_ids, change quantities,
-// add a discountId / discountCode, or pre-fill the customer.
-const DEFAULT_DEBUG_PAYLOAD = `{
-  "items": [
-    { "priceId": "pri_01kxp0mgwznbkcqkc2dbmsr0t9", "quantity": 1 }
-  ],
-  "discountId": "",
-  "customer": {
-    "email": "chafik+test@paddle.com",
-    "address": { "countryCode": "GB", "postalCode": "SW1A 1AA" }
-  }
-}`;
+// add a discountId / discountCode, or add a "customer" object to pre-fill.
+function defaultDebugPayload(env) {
+  return JSON.stringify(
+    { items: [{ priceId: ENVIRONMENTS[env].priceId, quantity: 1 }], discountId: '' },
+    null,
+    2,
+  );
+}
 
 // Features accepted by Paddle.Retain.demo().
 const RETAIN_DEMO_FEATURES = [
@@ -85,7 +82,10 @@ export default function Customise() {
       if (retain.subscriptionId) setRetainSubscriptionId(retain.subscriptionId);
       if (retain.flowId) setRetainFlowId(retain.flowId);
     } catch (_) {}
-    if (saved === 'production' || saved === 'sandbox') setEnvironment(saved);
+    if (saved === 'production' || saved === 'sandbox') {
+      setEnvironment(saved);
+      setDebugJson(defaultDebugPayload(saved));
+    }
     setEnvReady(true);
   }, []);
 
@@ -135,7 +135,7 @@ export default function Customise() {
   };
 
   // ----- In-flight debug box state -----
-  const [debugJson, setDebugJson] = useState(DEFAULT_DEBUG_PAYLOAD);
+  const [debugJson, setDebugJson] = useState(() => defaultDebugPayload('sandbox'));
   const [debugStatus, setDebugStatus] = useState('');
 
   // Parse + sanitise the debug JSON payload.
@@ -250,14 +250,6 @@ export default function Customise() {
         allowLogout: false,
       },
       items: [{ priceId, quantity: 1 }],
-      customer: {
-        name: 'Chafik',
-        email: 'chafik+uk@paddle.com',
-        address: {
-          countryCode: 'GB',
-          postalCode: 'HP23 6FE',
-        },
-      },
     });
   }, [paddle]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -339,7 +331,7 @@ export default function Customise() {
             </p>
             <p className="mt-1 text-xs text-gray-500">
               <strong className="text-gray-400">Apply updateCheckout</strong> merges fields but can&apos;t remove
-              already-set data (Paddle limitation). To clear prefilled data (e.g. address), use{" "}
+              already-set data. To clear prefilled data (e.g. address), use{" "}
               <strong className="text-gray-400">Open fresh</strong> and omit <code>customer</code> from the JSON.
             </p>
             <textarea
@@ -366,7 +358,7 @@ export default function Customise() {
               </button>
               <button
                 type="button"
-                onClick={() => setDebugJson(DEFAULT_DEBUG_PAYLOAD)}
+                onClick={() => setDebugJson(defaultDebugPayload(environment))}
                 className="rounded-lg px-3 py-1.5 text-sm font-medium text-gray-400 hover:text-white"
               >
                 Reset
